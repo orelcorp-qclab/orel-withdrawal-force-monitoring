@@ -117,6 +117,7 @@ dialog{border:0;border-radius:12px;padding:18px;width:min(420px,94vw)}
 <div id="spAdmin"><h4>Add / update item category</h4><div class="form"><div><label>Item name</label><input id="sName"></div>
 <div><label>Nominal</label><input id="sNom" type="number" step="any"></div><div><label>LSL</label><input id="sL" type="number" step="any"></div>
 <div><label>USL</label><input id="sU" type="number" step="any"></div></div><br><button class="btn" onclick="saveSpec()">Save specification</button></div></section>
+<section id="migAdmin"><h3>Move old "Multi / 13A Sockets" records</h3><p id="migInfo"></p><div class="form"><div><label>Move them to</label><select id="migTo"><option>Multi Sockets</option><option>13A Sockets</option></select></div></div><br><button class="btn" id="migBtn" onclick="migrateLegacy()">Move records</button></section>
 <section id="usAdmin"><h3>Add user (admin)</h3><div class="form"><div><label>Name</label><input id="uName"></div><div><label>Email</label><input id="uEmail" type="email"></div>
 <div><label>Password (min 6)</label><input id="uPass" type="password"></div><div><label>Role</label><select id="uRole"><option>user</option><option>admin</option></select></div></div><br>
 <button class="btn" onclick="addUser()">Create user</button></section></div>
@@ -135,6 +136,7 @@ dialog{border:0;border-radius:12px;padding:18px;width:min(420px,94vw)}
 /* ===== Firebase configuration (single location) ===== */
 const FIREBASE_CONFIG={apiKey:"AIzaSyAuDvCJP2kfdked0jeEGoggp1BLhpsdWZg",authDomain:"withdrawal-force-record.firebaseapp.com",projectId:"withdrawal-force-record",storageBucket:"withdrawal-force-record.firebasestorage.app",messagingSenderId:"39183443234",appId:"1:39183443234:web:216c85d7d4d19cb4bdb17b"};
 firebase.initializeApp(FIREBASE_CONFIG);const auth=firebase.auth(),db=firebase.firestore();
+const LEGACY='Multi / 13A Sockets';
 const DEFAULT_SPECS=[["Multi Sockets",24,15,33],["13A Sockets",24,15,33],["15A Sockets",36,26,46],["5A Sockets",30,22,38]];
 let ME=null,SPECS={},RECS=[],unsub=[],hp=0,hSort=['date',-1],editId=null,saving=false;
 const $=id=>document.getElementById(id),today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
@@ -210,8 +212,8 @@ auth.onAuthStateChanged(async u=>{unsub.forEach(f=>f());unsub=[];
  if(!u){ME=null;$('app').style.display='none';$('login').style.display='block';return}
  load(1);try{const d=await db.collection('users').doc(u.uid).get();ME={uid:u.uid,email:u.email,name:d.exists?d.data().name:u.email,role:d.exists?d.data().role:'user'};
  $('login').style.display='none';$('app').style.display='block';$('who').textContent=`${ME.name} (${ME.role})`;$('rDate').value=today();
- document.querySelectorAll('#spAdmin,#usAdmin').forEach(e=>e.style.display=ME.role==='admin'?'':'none');
- unsub.push(db.collection('withdrawalForceSpecifications').onSnapshot(async s=>{SPECS={};s.forEach(d=>SPECS[d.id]=d.data());
+ document.querySelectorAll('#spAdmin,#usAdmin,#migAdmin').forEach(e=>e.style.display=ME.role==='admin'?'':'none');
+ unsub.push(db.collection('withdrawalForceSpecifications').onSnapshot(async s=>{SPECS={};s.forEach(d=>SPECS[d.id]=d.data());const LG=slug(LEGACY);if(SPECS[LG]){delete SPECS[LG];if(ME.role==='admin')db.collection('withdrawalForceSpecifications').doc(LG).delete().catch(()=>{})}
   const missing=DEFAULT_SPECS.filter(([n])=>!SPECS[slug(n)]);
   if(missing.length&&ME.role==='admin'){const b=db.batch();missing.forEach(([n,nom,l,h])=>b.set(db.collection('withdrawalForceSpecifications').doc(slug(n)),{name:n,nominal:nom,tolerance:nom-l,lsl:l,usl:h,updatedAt:firebase.firestore.FieldValue.serverTimestamp()}));await b.commit();return}
   fillItems();refresh();load(0)},e=>{load(0);toast('Specifications: '+e.message,'e')}));
@@ -287,7 +289,9 @@ async function saveEdit(){const r=RECS.find(x=>x.id===editId),v=parseFloat($('eV
 async function delRec(id){if(!confirm('Delete this record permanently?'))return;try{await db.collection('withdrawalForceRecords').doc(id).delete();toast('Record deleted','s')}catch(e){toast(e.message,'e')}}
 
 /* ===== settings ===== */
-function renderSet(){$('spT').innerHTML='<table><tr><th>Item</th><th>Nominal</th><th>Tolerance</th><th>LSL</th><th>USL</th></tr>'+Object.values(SPECS).map(s=>`<tr><td>${esc(s.name)}</td><td>${s.nominal}</td><td>±${f(s.nominal-s.lsl,2)}</td><td>${s.lsl}</td><td>${s.usl}</td></tr>`).join('')+'</table>'}
+function renderSet(){const n=RECS.filter(r=>r.item===LEGACY).length;$('migAdmin').style.display=ME.role==='admin'&&n?'':'none';$('migInfo').textContent=`${n} record(s) are still stored under the old combined item. Choose the correct item for them.`;$('spT').innerHTML='<table><tr><th>Item</th><th>Nominal</th><th>Tolerance</th><th>LSL</th><th>USL</th></tr>'+Object.values(SPECS).map(s=>`<tr><td>${esc(s.name)}</td><td>${s.nominal}</td><td>±${f(s.nominal-s.lsl,2)}</td><td>${s.lsl}</td><td>${s.usl}</td></tr>`).join('')+'</table>'}
+async function migrateLegacy(){const to=$('migTo').value,list=RECS.filter(r=>r.item===LEGACY);if(!list.length)return;if(!confirm(`Move ${list.length} record(s) to "${to}"?`))return;
+ $('migBtn').disabled=true;try{for(let i=0;i<list.length;i+=400){const b=db.batch();list.slice(i,i+400).forEach(r=>b.update(db.collection('withdrawalForceRecords').doc(r.id),{item:to,updatedAt:firebase.firestore.FieldValue.serverTimestamp(),updatedBy:ME.email}));await b.commit()}toast('Records moved','s')}catch(e){toast(e.message,'e')}finally{$('migBtn').disabled=false}}
 async function saveSpec(){const n=$('sName').value.trim(),nom=parseFloat($('sNom').value),l=parseFloat($('sL').value),u=parseFloat($('sU').value);
  if(!n||![nom,l,u].every(isFinite)||!(l<nom&&nom<u))return toast('Enter name and LSL < nominal < USL','e');
  try{await db.collection('withdrawalForceSpecifications').doc(slug(n)).set({name:n,nominal:nom,tolerance:nom-l,lsl:l,usl:u,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});toast('Specification saved (existing records keep their original specification)','s')}catch(e){toast(e.message,'e')}}
