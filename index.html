@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orel Corporation – Withdrawal Force Monitoring & SPC Analysis System</title>
+<!--
+SETUP
+1 Firebase console > Add project. 2 Project settings > Add web app > copy config into FIREBASE_CONFIG below (the only place it is used).
+3 Build > Authentication > Sign-in method > Email/Password > Enable.
+4 Build > Firestore Database > Create (production mode).
+5 Firestore > Rules > paste the rules below > Publish.
+6 First admin: Authentication > Users > Add user (email+password). Copy the UID. Firestore > Start collection "users" > document ID = that UID
+  with fields: name (string), email (string), role (string) = admin. Then log in; the default specifications are loaded automatically.
+  More users can be added from Settings (admin only).
+7 GitHub: new repo > upload index.html > Settings > Pages > Deploy from branch (main /root). Then Authentication > Settings > Authorized domains > add <username>.github.io
+
+FIRESTORE RULES
+rules_version = '2';
+service cloud.firestore { match /databases/{db}/documents {
+  function authed(){ return request.auth != null; }
+  function isAdmin(){ return authed() && exists(/databases/$(db)/documents/users/$(request.auth.uid))
+      && get(/databases/$(db)/documents/users/$(request.auth.uid)).data.role == 'admin'; }
+  match /withdrawalForceRecords/{id} {
+    allow read: if authed();
+    allow create: if authed() && request.resource.data.recordedByUid == request.auth.uid;
+    allow update: if authed() && (isAdmin() || resource.data.recordedByUid == request.auth.uid)
+                  && request.resource.data.recordedByUid == resource.data.recordedByUid;
+    allow delete: if isAdmin();
+  }
+  match /withdrawalForceSpecifications/{id} { allow read: if authed(); allow write: if isAdmin(); }
+  match /users/{uid} { allow read: if authed() && (request.auth.uid == uid || isAdmin()); allow write: if isAdmin(); }
+}}
+-->
+<style>
+:root{--navy:#0b2a4a;--blue:#1e6fb8;--lt:#e8f1fa;--bg:#f3f5f8;--g:#1b9e5a;--r:#d33;--o:#f08c00;--tx:#1b2733;--mu:#6b7a8a}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx)}
+button,input,select{font:inherit}
+#login{max-width:380px;margin:12vh auto;background:#fff;padding:28px;border-radius:12px;box-shadow:0 4px 20px #0002}
+#app{display:none;min-height:100vh}
+aside{position:fixed;inset:0 auto 0 0;width:240px;background:var(--navy);color:#fff;padding:14px;transition:transform .2s;z-index:20;overflow:auto}
+aside h2{font-size:14px;margin:4px 0 16px;line-height:1.3}
+aside a{display:block;padding:12px;border-radius:8px;color:#cfe0f2;cursor:pointer;margin-bottom:2px}
+aside a.on,aside a:hover{background:var(--blue);color:#fff}
+main{margin-left:240px;padding:16px;transition:margin .2s}
+body.collapsed aside{transform:translateX(-100%)}body.collapsed main{margin-left:0}
+@media(max-width:900px){aside{transform:translateX(-100%)}main{margin-left:0}body.open aside{transform:none}}
+header{display:flex;align-items:center;gap:10px;background:#fff;padding:10px 14px;border-radius:10px;margin-bottom:14px;flex-wrap:wrap}
+header .t{font-weight:700;color:var(--navy);flex:1;min-width:200px}header small{color:var(--mu)}
+.card,.page>section{background:#fff;border-radius:10px;padding:14px;margin-bottom:14px;box-shadow:0 1px 4px #0001}
+.page{display:none}.page.on{display:block}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.kpi{border-left:5px solid var(--blue);background:#fff;border-radius:10px;padding:12px;box-shadow:0 1px 4px #0001}
+.kpi b{display:block;font-size:26px;color:var(--navy)}.kpi span{color:var(--mu);font-size:13px}
+.kpi.g{border-color:var(--g)}.kpi.r{border-color:var(--r)}.kpi.o{border-color:var(--o)}
+label{display:block;font-size:13px;color:var(--mu);margin-bottom:3px}
+input,select{width:100%;padding:12px;border:1px solid #c5d0dc;border-radius:8px;background:#fff;min-height:46px}
+.form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.btn{background:var(--blue);color:#fff;border:0;border-radius:8px;padding:12px 18px;cursor:pointer;min-height:46px}
+.btn.s{background:#fff;color:var(--navy);border:1px solid #c5d0dc}.btn.d{background:var(--r)}.btn:disabled{opacity:.5}
+.spec{background:var(--lt);border-radius:8px;padding:10px;display:flex;gap:18px;flex-wrap:wrap;color:var(--navy)}
+.ok{color:var(--g);font-weight:600}.bad{color:var(--r);font-weight:600}.warn{background:#fff4e0;border-left:4px solid var(--o);padding:8px 10px;margin:8px 0;border-radius:6px}
+.err{background:#fde8e8;border-left:4px solid var(--r)}.good{background:#e6f6ee;border-left:4px solid var(--g)}
+.filters{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin-bottom:12px}
+.cv{position:relative;height:320px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px;border-bottom:1px solid #e3e9ef;text-align:left}th{background:var(--lt);cursor:pointer;white-space:nowrap}
+.tw{overflow-x:auto}.in{background:#e6f6ee}.out{background:#fde8e8}
+#toast{position:fixed;right:14px;bottom:14px;z-index:99;display:grid;gap:6px}
+#toast div{padding:12px 16px;border-radius:8px;color:#fff;background:var(--navy)}#toast .e{background:var(--r)}#toast .s{background:var(--g)}
+#load{position:fixed;inset:0;background:#fff9;display:none;place-items:center;z-index:98;font-weight:700;color:var(--navy)}
+dialog{border:0;border-radius:12px;padding:18px;width:min(420px,94vw)}
+.empty{color:var(--mu);text-align:center;padding:30px}
+</style></head><body>
+<div id="load">Loading…</div><div id="toast"></div>
+
+<div id="login"><h2 style="color:var(--navy);margin-top:0">Orel Corporation</h2><p>Withdrawal Force Monitoring &amp; SPC Analysis System</p>
+<label>Email</label><input id="lEmail" type="email"><br><br><label>Password</label><input id="lPass" type="password"><br><br>
+<button class="btn" style="width:100%" onclick="login()">Log in</button><p id="lErr" class="bad"></p></div>
+
+<div id="app">
+<aside><h2>Orel Corporation<br><small>Withdrawal Force &amp; SPC System</small></h2>
+<a data-p="dash">Dashboard</a><a data-p="rec">Record Withdrawal Force</a><a data-p="spc">SPC Analysis</a><a data-p="cap">Process Capability</a>
+<a data-p="hist">Historical Records</a><a data-p="rep">Monthly Reports</a><a data-p="set">Settings / Administration</a></aside>
+<main>
+<header><button class="btn s" onclick="document.body.classList.toggle(innerWidth>900?'collapsed':'open')">☰</button>
+<div class="t">Orel Corporation – Withdrawal Force Monitoring &amp; SPC Analysis System</div>
+<small id="who"></small><button class="btn s" onclick="auth.signOut()">Logout</button></header>
+
+<div class="page" id="dash"><section><h3>Dashboard</h3><div id="dashF"></div>
+<div class="grid" id="kpis"></div></section><section><h3>Specification Summary</h3><div class="cv"><canvas id="cDash"></canvas></div></section></div>
+
+<div class="page" id="rec"><section><h3>Record Withdrawal Force</h3><div class="form">
+<div><label>Date</label><input type="date" id="rDate"></div>
+<div><label>Item</label><select id="rItem" onchange="showSpec()"></select></div>
+<div><label>Item Code</label><input id="rCode" autocomplete="off"></div>
+<div><label>Batch Number *</label><input id="rBatch" autocomplete="off"></div>
+<div><label>Cell Number</label><input id="rCell" autocomplete="off"></div>
+<div><label>Withdrawal Force (N)</label><input id="rVal" type="number" step="any" min="0" max="1000" inputmode="decimal" oninput="showSpec()"></div></div>
+<p class="spec" id="rSpec">Select an item</p><button class="btn" id="rSave" onclick="saveRec()">Save</button></section>
+<section><h3>Latest records</h3><div class="tw" id="rLast"></div></section></div>
+
+<div class="page" id="spc"><section><h3>SPC Analysis – I-MR Chart</h3><div id="spcF"></div><div id="spcMsg"></div>
+<div class="cv"><canvas id="cI"></canvas></div><div class="cv" style="height:240px"><canvas id="cMR"></canvas></div>
+<div id="spcInt"></div></section></div>
+
+<div class="page" id="cap"><section><h3>Process Capability Analysis</h3><div id="capF"></div><div id="capMsg"></div>
+<div class="grid" id="capK"></div><div id="capStat" class="tw"></div><div class="cv" style="margin-top:12px"><canvas id="cH"></canvas></div>
+<p style="color:var(--mu);font-size:13px">Cpk bands (&lt;1.00 poor, 1.00–1.33 marginal, ≥1.33 acceptable, ≥1.67 high) are general guidelines; company/customer requirements take priority.</p></section></div>
+
+<div class="page" id="hist"><section><h3>Historical Records</h3><div id="histF"></div><p id="hCount"></p><div class="tw" id="hTbl"></div>
+<div style="margin-top:10px"><button class="btn s" onclick="hp--;renderHist()">◀ Prev</button> <span id="hPg"></span> <button class="btn s" onclick="hp++;renderHist()">Next ▶</button></div></section></div>
+
+<div class="page" id="rep"><section><h3>Monthly Excel Report</h3><div class="form">
+<div><label>Month</label><select id="mM"></select></div><div><label>Year</label><input type="number" id="mY"></div>
+<div><label>Item</label><select id="mItem"></select></div></div><br>
+<button class="btn" id="mBtn" onclick="monthlyReport()">Download Monthly Excel Report</button></section></div>
+
+<div class="page" id="set"><section><h3>Specifications (Newtons)</h3><div class="tw" id="spT"></div>
+<div id="spAdmin"><h4>Add / update item category</h4><div class="form"><div><label>Item name</label><input id="sName"></div>
+<div><label>Nominal</label><input id="sNom" type="number" step="any"></div><div><label>LSL</label><input id="sL" type="number" step="any"></div>
+<div><label>USL</label><input id="sU" type="number" step="any"></div></div><br><button class="btn" onclick="saveSpec()">Save specification</button></div></section>
+<section id="usAdmin"><h3>Add user (admin)</h3><div class="form"><div><label>Name</label><input id="uName"></div><div><label>Email</label><input id="uEmail" type="email"></div>
+<div><label>Password (min 6)</label><input id="uPass" type="password"></div><div><label>Role</label><select id="uRole"><option>user</option><option>admin</option></select></div></div><br>
+<button class="btn" onclick="addUser()">Create user</button></section></div>
+</main></div>
+
+<dialog id="dlg"><h3>Edit record</h3><div class="form" style="grid-template-columns:1fr"><div><label>Date</label><input type="date" id="eDate"></div>
+<div><label>Item Code</label><input id="eCode"></div><div><label>Batch</label><input id="eBatch"></div><div><label>Cell Number</label><input id="eCell"></div><div><label>Withdrawal Force (N)</label><input id="eVal" type="number" step="any" min="0" max="1000"></div></div><br>
+<button class="btn" onclick="saveEdit()">Save</button> <button class="btn s" onclick="dlg.close()">Cancel</button></dialog>
+
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+<script>
+/* ===== Firebase configuration (single location) ===== */
+const FIREBASE_CONFIG={apiKey:"AIzaSyAuDvCJP2kfdked0jeEGoggp1BLhpsdWZg",authDomain:"withdrawal-force-record.firebaseapp.com",projectId:"withdrawal-force-record",storageBucket:"withdrawal-force-record.firebasestorage.app",messagingSenderId:"39183443234",appId:"1:39183443234:web:216c85d7d4d19cb4bdb17b"};
+firebase.initializeApp(FIREBASE_CONFIG);const auth=firebase.auth(),db=firebase.firestore();
+const DEFAULT_SPECS=[["Multi / 13A Sockets",24,15,33],["15A Sockets",36,26,46],["5A Sockets",30,22,38]];
+let ME=null,SPECS={},RECS=[],unsub=[],hp=0,hSort=['date',-1],editId=null,saving=false;
+const $=id=>document.getElementById(id),today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const slug=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+const f=(v,d=2)=>v==null||!isFinite(v)?'—':(+v).toFixed(d);
+function toast(m,t=''){const d=document.createElement('div');d.className=t;d.textContent=m;$('toast').append(d);setTimeout(()=>d.remove(),4000)}
+const load=on=>$('load').style.display=on?'grid':'none';
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* ===== SPC + capability maths ===== */
+const mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
+const sdev=a=>a.length<2?NaN:Math.sqrt(a.reduce((s,v)=>s+(v-mean(a))**2,0)/(a.length-1));
+const median=a=>{const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
+function erf(x){const s=x<0?-1:1;x=Math.abs(x);const t=1/(1+.3275911*x);return s*(1-(((((1.061405429*t-1.453152027)*t)+1.421413741)*t-.284496736)*t+.254829592)*t*Math.exp(-x*x))}
+const Phi=z=>.5*(1+erf(z/Math.SQRT2)),pdf=(x,m,s)=>Math.exp(-.5*((x-m)/s)**2)/(s*Math.sqrt(2*Math.PI));
+function andersonDarling(x){const n=x.length,m=mean(x),s=sdev(x);if(n<8||!(s>0))return null;const z=[...x].sort((a,b)=>a-b).map(v=>(v-m)/s);
+ let S=0;for(let i=0;i<n;i++){const a=Math.min(Math.max(Phi(z[i]),1e-12),1-1e-12),b=Math.min(Math.max(Phi(z[n-1-i]),1e-12),1-1e-12);S+=(2*i+1)*(Math.log(a)+Math.log(1-b))}
+ const A=(-n-S/n)*(1+.75/n+2.25/n/n);let p;
+ if(A>=.6)p=Math.exp(1.2937-5.709*A+.0186*A*A);else if(A>=.34)p=Math.exp(.9177-4.279*A-1.38*A*A);else if(A>.2)p=1-Math.exp(-8.318+42.796*A-59.938*A*A);else p=1-Math.exp(-13.436+101.14*A-223.73*A*A);
+ return{A,p}}
+function nelson(x,cl,ucl,lcl){const sig=[],sg=(ucl-cl)/3;
+ x.forEach((v,i)=>{if(v>ucl||v<lcl)sig.push({i,rule:'Rule 1 (point beyond 3σ limit)'})});
+ if(sg>0){for(let i=8;i<x.length;i++){const w=x.slice(i-8,i+1);if(w.every(v=>v>cl)||w.every(v=>v<cl))sig.push({i,rule:'Rule 2 (9 consecutive points on one side of CL)'})}
+ for(let i=5;i<x.length;i++){let u=1,d=1;for(let k=i-4;k<=i;k++){if(x[k]>x[k-1])d=0;else if(x[k]<x[k-1])u=0;else{u=0;d=0}}if(u||d)sig.push({i,rule:'Rule 3 (6 points steadily increasing/decreasing)'})}}
+ return sig}
+function analyze(rows){const x=rows.map(r=>r.withdrawalForce),n=x.length,last=rows[n-1]||{};
+ const R={rows,x,n,spec:{nominal:last.nominal,lsl:last.LSL,usl:last.USL}};if(!n)return R;
+ R.mean=mean(x);R.sd=sdev(x);R.median=median(x);R.min=Math.min(...x);R.max=Math.max(...x);R.range=R.max-R.min;
+ R.mr=x.slice(1).map((v,i)=>Math.abs(v-x[i]));if(R.mr.length){R.mrbar=mean(R.mr);R.ucl=R.mean+2.66*R.mrbar;R.lcl=R.mean-2.66*R.mrbar;R.mrUcl=3.267*R.mrbar;R.sw=R.mrbar/1.128;
+ R.sig=nelson(x,R.mean,R.ucl,R.lcl);R.mrSig=R.mr.map((v,i)=>v>R.mrUcl?i+1:-1).filter(i=>i>=0)}
+ R.sig=R.sig||[];R.mrSig=R.mrSig||[];R.stable=n>=20&&!R.sig.length&&!R.mrSig.length;R.ad=andersonDarling(x);R.normal=R.ad?R.ad.p>=.05:null;
+ const{lsl,usl}=R.spec;if(n>=2&&R.sd>0&&R.sw>0){R.cp=(usl-lsl)/(6*R.sw);R.cpk=Math.min(usl-R.mean,R.mean-lsl)/(3*R.sw);R.pp=(usl-lsl)/(6*R.sd);R.ppk=Math.min(usl-R.mean,R.mean-lsl)/(3*R.sd)}
+ R.pass=rows.filter(r=>r.result==='Pass').length;R.below=rows.filter(r=>r.withdrawalForce<r.LSL).length;R.above=rows.filter(r=>r.withdrawalForce>r.USL).length;return R}
+const band=c=>c==null||!isFinite(c)?['—','#6b7a8a']:c<1?['Poor','#d33']:c<1.33?['Marginal','#f08c00']:c<1.67?['Acceptable','#1b9e5a']:['High','#0b7a43'];
+const sorted=a=>[...a].sort((p,q)=>p.date<q.date?-1:p.date>q.date?1:(p.createdAt?.seconds||0)-(q.createdAt?.seconds||0));
+
+/* ===== chart builders (also used for Excel images) ===== */
+const lineDs=(l,v,c,n,dash=[6,4])=>({label:l,data:n.map(()=>v),borderColor:c,borderDash:dash,pointRadius:0,borderWidth:1.5,fill:false});
+const whiteBg={id:'wbg',beforeDraw(c){const x=c.ctx;x.save();x.globalCompositeOperation='destination-over';x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.restore()}};
+const vlines={id:'vlines',afterDraw(c){const o=c.options.plugins.vlines;if(!o)return;const x=c.ctx,a=c.chartArea;o.forEach(l=>{const px=c.scales.x.getPixelForValue(l.x);if(px<a.left||px>a.right)return;x.save();x.strokeStyle=l.color;x.lineWidth=2;x.setLineDash(l.dash||[]);x.beginPath();x.moveTo(px,a.top);x.lineTo(px,a.bottom);x.stroke();x.fillStyle=l.color;x.font='12px sans-serif';x.fillText(l.label,px+3,a.top+12+(l.off||0));x.restore()})}};
+function cfgI(A,anim=true){const lab=A.rows.map(r=>r.date),n=lab,s=A.spec,oocI=new Set(A.sig.map(g=>g.i));
+ return{type:'line',data:{labels:lab,datasets:[{label:'Withdrawal force (N)',data:A.x,borderColor:'#1e6fb8',backgroundColor:'#1e6fb8',tension:0,
+  pointRadius:5,pointStyle:A.x.map((v,i)=>v<s.lsl||v>s.usl?'triangle':'circle'),pointBackgroundColor:A.x.map((v,i)=>oocI.has(i)?'#d33':(v<s.lsl||v>s.usl)?'#f08c00':'#1e6fb8')},
+  lineDs('CL',A.mean,'#1b9e5a',n,[]),lineDs('UCL',A.ucl,'#d33',n),lineDs('LCL',A.lcl,'#d33',n),lineDs('USL',s.usl,'#8e44ad',n,[2,3]),lineDs('LSL',s.lsl,'#8e44ad',n,[2,3]),lineDs('Nominal',s.nominal,'#7f8c8d',n,[10,3])]},
+ options:{animation:anim,responsive:true,maintainAspectRatio:false,plugins:{title:{display:true,text:'Individuals (I) Chart – red = out of control, orange triangle = out of specification'}},scales:{y:{title:{display:true,text:'Withdrawal force (N)'}},x:{title:{display:true,text:'Date (chronological)'}}}},plugins:[whiteBg]}}
+function cfgMR(A,anim=true){const lab=A.rows.slice(1).map(r=>r.date),bad=new Set(A.mrSig.map(i=>i-1));
+ return{type:'line',data:{labels:lab,datasets:[{label:'Moving range',data:A.mr,borderColor:'#1e6fb8',pointRadius:5,pointBackgroundColor:A.mr.map((v,i)=>bad.has(i)?'#d33':'#1e6fb8')},lineDs('MR-bar',A.mrbar,'#1b9e5a',lab,[]),lineDs('UCL',A.mrUcl,'#d33',lab),lineDs('LCL',0,'#d33',lab)]},
+ options:{animation:anim,responsive:true,maintainAspectRatio:false,plugins:{title:{display:true,text:'Moving Range (MR) Chart'}},scales:{y:{beginAtZero:true,title:{display:true,text:'MR (N)'}}}},plugins:[whiteBg]}}
+function cfgH(A,anim=true){const x=A.x,k=Math.max(5,Math.ceil(Math.log2(x.length)+1)),s=A.spec,lo=Math.min(A.min,s.lsl),hi=Math.max(A.max,s.usl),pad=(hi-lo)*.08,a=lo-pad,b=hi+pad,w=(b-a)/k,cnt=Array(k).fill(0);
+ x.forEach(v=>cnt[Math.min(k-1,Math.floor((v-a)/w))]++);const bars=cnt.map((c,i)=>({x:a+w*(i+.5),y:c}));
+ const ds=[{type:'bar',label:'Frequency',data:bars,backgroundColor:'#1e6fb888',borderColor:'#1e6fb8',borderWidth:1,barPercentage:1,categoryPercentage:1}];
+ if(A.sd>0){const cv=[];for(let i=0;i<=80;i++){const v=a+(b-a)*i/80;cv.push({x:v,y:x.length*w*pdf(v,A.mean,A.sd)})}ds.push({type:'line',label:'Normal fit',data:cv,borderColor:'#0b2a4a',pointRadius:0,borderWidth:2})}
+ return{type:'bar',data:{datasets:ds},options:{animation:anim,responsive:true,maintainAspectRatio:false,parsing:false,
+  plugins:{title:{display:true,text:'Histogram'},vlines:[{x:s.lsl,color:'#8e44ad',label:'LSL'},{x:s.usl,color:'#8e44ad',label:'USL',off:14},{x:s.nominal,color:'#7f8c8d',label:'Nominal',dash:[6,4],off:28},{x:A.mean,color:'#1b9e5a',label:'Mean',off:42}]},
+  scales:{x:{type:'linear',min:a,max:b,title:{display:true,text:'Withdrawal force (N)'}},y:{beginAtZero:true,title:{display:true,text:'Count'}}}},plugins:[whiteBg,vlines]}}
+const CH={};function draw(id,cfg){CH[id]?.destroy();CH[id]=new Chart($(id),cfg)}
+function chartImage(cfg,w=900,h=380){const c=document.createElement('canvas');c.width=w;c.height=h;c.style.cssText='position:fixed;left:-9999px';document.body.append(c);
+ cfg.options.responsive=false;cfg.options.animation=false;const ch=new Chart(c,cfg);const u=c.toDataURL('image/png');ch.destroy();c.remove();return u}
+
+/* ===== filters ===== */
+function filterUI(p){return`<div class="filters"><select id="${p}Item" onchange="refresh()"></select><input id="${p}Code" placeholder="Item code" oninput="refresh()"><input id="${p}Batch" placeholder="Batch no." oninput="refresh()"><input id="${p}Cell" placeholder="Cell no." oninput="refresh()">
+<input type="date" id="${p}From" title="From" onchange="refresh()"><input type="date" id="${p}To" title="To" onchange="refresh()"><input type="month" id="${p}Month" title="Month" onchange="refresh()"><input type="number" id="${p}Year" placeholder="Year" onchange="refresh()"></div>`}
+['dash','spc','cap','hist'].forEach(p=>$(p+'F').innerHTML=filterUI(p));
+function fillItems(){const o=(all)=>(all?'<option value="">All items</option>':'')+Object.values(SPECS).map(s=>`<option>${esc(s.name)}</option>`).join('');
+ ['dash','hist'].forEach(p=>keep(p+'Item',o(1)));['spc','cap'].forEach(p=>keep(p+'Item','<option value="">Select item…</option>'+o(0)));keep('rItem','<option value="">Select item…</option>'+o(0));keep('mItem',o(1).replace('All items','All Items'))}
+function keep(id,h){const e=$(id),v=e.value;e.innerHTML=h;e.value=v}
+function getF(p){const g=k=>$(p+k).value.trim();return r=>(!g('Item')||r.item===g('Item'))&&(!g('Code')||r.itemCode.toLowerCase().includes(g('Code').toLowerCase()))&&(!g('Batch')||r.batchNumber.toLowerCase().includes(g('Batch').toLowerCase()))
+ &&(!g('Cell')||(r.cellNumber||'').toLowerCase().includes(g('Cell').toLowerCase()))&&(!g('From')||r.date>=g('From'))&&(!g('To')||r.date<=g('To'))&&(!g('Month')||r.date.slice(0,7)===g('Month'))&&(!g('Year')||r.date.slice(0,4)===g('Year'))}
+
+/* ===== auth + data ===== */
+async function login(){$('lErr').textContent='';try{await auth.signInWithEmailAndPassword($('lEmail').value.trim(),$('lPass').value)}catch(e){$('lErr').textContent=e.message}}
+auth.onAuthStateChanged(async u=>{unsub.forEach(f=>f());unsub=[];
+ if(!u){ME=null;$('app').style.display='none';$('login').style.display='block';return}
+ load(1);try{const d=await db.collection('users').doc(u.uid).get();ME={uid:u.uid,email:u.email,name:d.exists?d.data().name:u.email,role:d.exists?d.data().role:'user'};
+ $('login').style.display='none';$('app').style.display='block';$('who').textContent=`${ME.name} (${ME.role})`;$('rDate').value=today();
+ document.querySelectorAll('#spAdmin,#usAdmin').forEach(e=>e.style.display=ME.role==='admin'?'':'none');
+ unsub.push(db.collection('withdrawalForceSpecifications').onSnapshot(async s=>{SPECS={};s.forEach(d=>SPECS[d.id]=d.data());
+  if(s.empty&&ME.role==='admin'){const b=db.batch();DEFAULT_SPECS.forEach(([n,nom,l,h])=>b.set(db.collection('withdrawalForceSpecifications').doc(slug(n)),{name:n,nominal:nom,tolerance:nom-l,lsl:l,usl:h,updatedAt:firebase.firestore.FieldValue.serverTimestamp()}));await b.commit();return}
+  fillItems();refresh();load(0)},e=>{load(0);toast('Specifications: '+e.message,'e')}));
+ unsub.push(db.collection('withdrawalForceRecords').onSnapshot(s=>{RECS=s.docs.map(d=>({id:d.id,...d.data()}));refresh()},e=>toast('Records: '+e.message,'e')));
+ }catch(e){load(0);toast('Firebase error: '+e.message,'e')}});
+
+/* ===== navigation ===== */
+function go(p){document.querySelectorAll('.page').forEach(e=>e.classList.toggle('on',e.id===p));document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.p===p));document.body.classList.remove('open');refresh()}
+document.querySelectorAll('aside a').forEach(a=>a.onclick=()=>go(a.dataset.p));
+const cur=()=>document.querySelector('.page.on')?.id;
+function refresh(){const p=cur();if(!p)return go('dash');({dash:renderDash,rec:renderRec,spc:renderSPC,cap:renderCap,hist:renderHist,set:renderSet,rep(){}})[p]()}
+const kp=(c,v,l)=>`<div class="kpi ${c}"><b>${v}</b><span>${l}</span></div>`;
+
+function renderDash(){const rows=RECS.filter(getF('dash')),A=analyze(sorted(rows));
+ const single=new Set(rows.map(r=>r.item)).size===1,cpk=single&&A.n>=25&&A.cpk!=null?f(A.cpk):'n/a';
+ $('kpis').innerHTML=kp('',A.n,'Total measurements')+kp('g',A.pass||0,'Within specification')+kp('r',A.below||0,'Below LSL')+kp('r',A.above||0,'Above USL')+kp('g',A.n?f(100*A.pass/A.n,1)+'%':'—','% within spec')
+  +kp('o',cpk,single?'Cpk (needs ≥25 data)':'Cpk (filter to one item)');
+ draw('cDash',{type:'doughnut',data:{labels:['Within spec','Below LSL','Above USL'],datasets:[{data:[A.pass||0,A.below||0,A.above||0],backgroundColor:['#1b9e5a','#d33','#f08c00']}]},options:{responsive:true,maintainAspectRatio:false}})}
+
+/* ===== recording ===== */
+const specByName=n=>Object.values(SPECS).find(s=>s.name===n);
+function showSpec(){const s=specByName($('rItem').value),v=parseFloat($('rVal').value);
+ $('rSpec').innerHTML=s?`<span>Nominal: <b>${s.nominal} N</b></span><span>LSL: <b>${s.lsl} N</b></span><span>USL: <b>${s.usl} N</b></span>`+(isNaN(v)?'':`<span class="${v<s.lsl||v>s.usl?'bad':'ok'}">${v<s.lsl||v>s.usl?'OUT OF SPEC':'Within spec'}</span>`):'Select an item'}
+async function saveRec(){if(saving)return;const s=specByName($('rItem').value),v=parseFloat($('rVal').value),b=$('rBatch').value.trim(),d=$('rDate').value;
+ if(!s||!(s.lsl<s.usl))return toast('Select an item with a valid specification','e');if(!d)return toast('Date required','e');if(!b)return toast('Batch number is mandatory','e');
+ if(!isFinite(v)||v<0||v>1000)return toast('Enter a valid withdrawal force (0–1000 N)','e');
+ saving=true;$('rSave').disabled=true;try{const ts=firebase.firestore.FieldValue.serverTimestamp();
+ await db.collection('withdrawalForceRecords').add({date:d,item:s.name,itemCode:$('rCode').value.trim(),batchNumber:b,cellNumber:$('rCell').value.trim(),withdrawalForce:v,nominal:s.nominal,LSL:s.lsl,USL:s.usl,result:v>=s.lsl&&v<=s.usl?'Pass':'Fail',
+  recordedBy:ME.name,recordedByEmail:ME.email,recordedByUid:ME.uid,createdAt:ts,updatedAt:ts,updatedBy:ME.email});
+ toast('Record saved','s');['rCode','rBatch','rCell','rVal'].forEach(i=>$(i).value='');$('rDate').value=today();showSpec()}
+ catch(e){toast('Save failed (entries kept): '+e.message,'e')}finally{saving=false;$('rSave').disabled=false}}
+function table(rows,actions){return rows.length?`<table><tr><th>Date</th><th>Item</th><th>Code</th><th>Batch</th><th>Cell</th><th>Force (N)</th><th>Result</th><th>Recorded by</th>${actions?'<th></th>':''}</tr>`+rows.map(r=>`<tr class="${r.result==='Pass'?'in':'out'}"><td>${r.date}</td><td>${esc(r.item)}</td><td>${esc(r.itemCode)}</td><td>${esc(r.batchNumber)}</td><td>${esc(r.cellNumber)}</td><td>${r.withdrawalForce}</td><td class="${r.result==='Pass'?'ok':'bad'}">${r.result}</td><td>${esc(r.recordedBy)}</td>${actions?`<td><button class="btn s" onclick="openEdit('${r.id}')">Edit</button> ${ME.role==='admin'?`<button class="btn d" onclick="delRec('${r.id}')">Delete</button>`:''}</td>`:''}</tr>`).join('')+'</table>':'<div class="empty">No measurements available.</div>'}
+function renderRec(){showSpec();$('rLast').innerHTML=table([...RECS].sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)).slice(0,10))}
+
+/* ===== SPC ===== */
+function renderSPC(){const item=$('spcItem').value;if(!item){CH.cI?.destroy();CH.cMR?.destroy();$('spcMsg').innerHTML='<div class="empty">Select an item to display SPC charts.</div>';$('spcInt').innerHTML='';return}
+ const A=analyze(sorted(RECS.filter(r=>r.item===item).filter(getF('spc'))));
+ if(A.n<2){CH.cI?.destroy();CH.cMR?.destroy();$('spcMsg').innerHTML=`<div class="empty">${A.n?'At least 2 measurements are needed.':'No measurements for the selected filters.'}</div>`;$('spcInt').innerHTML='';return}
+ $('spcMsg').innerHTML='';draw('cI',cfgI(A));draw('cMR',cfgMR(A));
+ const L=[];L.push(`<b>Rule set:</b> Nelson rules 1–3 (1: beyond 3σ; 2: 9 points one side of CL; 3: 6 points trending) plus MR &gt; UCL. Limits: CL ${f(A.mean)}, UCL ${f(A.ucl)}, LCL ${f(A.lcl)}, MR-bar ${f(A.mrbar)}, MR UCL ${f(A.mrUcl)} (n=${A.n}).`);
+ if(A.n<20)L.push('<div class="warn">Fewer than 20 observations – stability cannot be concluded.</div>');
+ const hi=A.sig.filter(g=>g.rule.startsWith('Rule 1')&&A.x[g.i]>A.ucl),lo=A.sig.filter(g=>g.rule.startsWith('Rule 1')&&A.x[g.i]<A.lcl);
+ if(hi.length)L.push('<div class="warn err">Measurement(s) above the upper control limit.</div>');if(lo.length)L.push('<div class="warn err">Measurement(s) below the lower control limit.</div>');
+ if(A.mrSig.length)L.push('<div class="warn err">Unusual increase in process variation detected (MR above UCL).</div>');
+ if(A.n-A.pass)L.push(`<div class="warn err">${A.n-A.pass} measurement(s) outside specification.</div>`);
+ if(A.n>=20&&!A.sig.length&&!A.mrSig.length)L.push('<div class="warn good">Process appears statistically stable based on the implemented control-chart rules.</div>');
+ if(A.sig.length||A.mrSig.length)L.push(`<b>Signals (${A.sig.length+A.mrSig.length}):</b><ul>`+A.sig.map(g=>`<li>${A.rows[g.i].date} – ${g.rule}</li>`).join('')+A.mrSig.map(i=>`<li>${A.rows[i].date} – MR above UCL</li>`).join('')+'</ul>');
+ $('spcInt').innerHTML=L.join('')}
+
+/* ===== capability ===== */
+function capWarnings(A){const w=[];if(A.n<25)w.push(`Only ${A.n} observations – at least 25–30 are required before capability indices are meaningful.`);
+ if(A.n>=2&&!(A.sd>0))w.push('Zero variation – indices cannot be calculated.');
+ if(A.n>=20&&!A.stable)w.push('Process is NOT statistically stable – Cp/Cpk must not be interpreted as capability.');if(A.n<20)w.push('Stability cannot be assessed (n &lt; 20).');
+ if(A.normal===false)w.push(`Normality rejected (Anderson-Darling p=${f(A.ad.p,4)}) – conventional indices may be misleading; a non-normal capability method may be required.`);
+ if(A.ad==null&&A.n>=8&&A.sd>0)w.push('Normality could not be assessed.');return w}
+function renderCap(){const item=$('capItem').value;['capK','capStat'].forEach(i=>$(i).innerHTML='');
+ if(!item){CH.cH?.destroy();$('capMsg').innerHTML='<div class="empty">Select an item.</div>';return}
+ const A=analyze(sorted(RECS.filter(r=>r.item===item).filter(getF('cap'))));if(!A.n){CH.cH?.destroy();$('capMsg').innerHTML='<div class="empty">No measurements for the selected filters.</div>';return}
+ const W=capWarnings(A);$('capMsg').innerHTML=W.map(w=>`<div class="warn">${w}</div>`).join('');
+ const ok=A.n>=25&&A.cpk!=null;const k=(l,v,c)=>`<div class="kpi" style="border-color:${c||'#1e6fb8'}"><b>${v}</b><span>${l}</span></div>`;
+ const [bl,bc]=band(A.cpk),[pl,pc]=band(A.ppk);
+ $('capK').innerHTML=k('Cp (within)',ok?f(A.cp):'n/a')+k('Cpk (within) '+(ok?'– '+bl:''),ok?f(A.cpk):'n/a',ok&&bc)+k('Pp (overall)',ok?f(A.pp):'n/a')+k('Ppk (overall) '+(ok?'– '+pl:''),ok?f(A.ppk):'n/a',ok&&pc)+k('Mean (N)',f(A.mean,3))+k('Std dev (N)',f(A.sd,3));
+ $('capStat').innerHTML=`<table><tr><th>n</th><th>Median</th><th>Min</th><th>Max</th><th>Range</th><th>σ within</th><th>LSL</th><th>Nominal</th><th>USL</th></tr><tr><td>${A.n}</td><td>${f(A.median,3)}</td><td>${A.min}</td><td>${A.max}</td><td>${f(A.range,3)}</td><td>${f(A.sw,3)}</td><td>${A.spec.lsl}</td><td>${A.spec.nominal}</td><td>${A.spec.usl}</td></tr></table>`;
+ draw('cH',cfgH(A))}
+
+/* ===== history ===== */
+function renderHist(){const rows=RECS.filter(getF('hist')),[k,dir]=hSort;rows.sort((a,b)=>(a[k]>b[k]?1:a[k]<b[k]?-1:0)*dir);const per=25,pages=Math.max(1,Math.ceil(rows.length/per));hp=Math.min(Math.max(hp,0),pages-1);
+ $('hCount').textContent=`${rows.length} matching record(s)`;$('hPg').textContent=`Page ${hp+1} / ${pages}`;$('hTbl').innerHTML=table(rows.slice(hp*per,hp*per+per),true);
+ document.querySelectorAll('#hTbl th').forEach((th,i)=>{const key=['date','item','itemCode','batchNumber','cellNumber','withdrawalForce','result','recordedBy'][i];if(key)th.onclick=()=>{hSort=[key,hSort[0]===key?-hSort[1]:1];renderHist()}})}
+function openEdit(id){const r=RECS.find(x=>x.id===id);if(!r)return;if(ME.role!=='admin'&&r.recordedByUid!==ME.uid)return toast('You can only edit your own records','e');editId=id;$('eDate').value=r.date;$('eCode').value=r.itemCode;$('eBatch').value=r.batchNumber;$('eCell').value=r.cellNumber||'';$('eVal').value=r.withdrawalForce;$('dlg').showModal()}
+async function saveEdit(){const r=RECS.find(x=>x.id===editId),v=parseFloat($('eVal').value),b=$('eBatch').value.trim();if(!b||!isFinite(v)||v<0||v>1000||!$('eDate').value)return toast('Check the entered values','e');
+ try{await db.collection('withdrawalForceRecords').doc(editId).update({date:$('eDate').value,itemCode:$('eCode').value.trim(),batchNumber:b,cellNumber:$('eCell').value.trim(),withdrawalForce:v,result:v>=r.LSL&&v<=r.USL?'Pass':'Fail',updatedAt:firebase.firestore.FieldValue.serverTimestamp(),updatedBy:ME.email});$('dlg').close();toast('Record updated','s')}catch(e){toast(e.message,'e')}}
+async function delRec(id){if(!confirm('Delete this record permanently?'))return;try{await db.collection('withdrawalForceRecords').doc(id).delete();toast('Record deleted','s')}catch(e){toast(e.message,'e')}}
+
+/* ===== settings ===== */
+function renderSet(){$('spT').innerHTML='<table><tr><th>Item</th><th>Nominal</th><th>Tolerance</th><th>LSL</th><th>USL</th></tr>'+Object.values(SPECS).map(s=>`<tr><td>${esc(s.name)}</td><td>${s.nominal}</td><td>±${f(s.nominal-s.lsl,2)}</td><td>${s.lsl}</td><td>${s.usl}</td></tr>`).join('')+'</table>'}
+async function saveSpec(){const n=$('sName').value.trim(),nom=parseFloat($('sNom').value),l=parseFloat($('sL').value),u=parseFloat($('sU').value);
+ if(!n||![nom,l,u].every(isFinite)||!(l<nom&&nom<u))return toast('Enter name and LSL < nominal < USL','e');
+ try{await db.collection('withdrawalForceSpecifications').doc(slug(n)).set({name:n,nominal:nom,tolerance:nom-l,lsl:l,usl:u,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});toast('Specification saved (existing records keep their original specification)','s')}catch(e){toast(e.message,'e')}}
+async function addUser(){const name=$('uName').value.trim(),email=$('uEmail').value.trim(),pw=$('uPass').value;if(!name||!email||pw.length<6)return toast('Complete all user fields','e');
+ let app2;try{app2=firebase.initializeApp(FIREBASE_CONFIG,'sec'+Date.now());const c=await app2.auth().createUserWithEmailAndPassword(email,pw);
+ await db.collection('users').doc(c.user.uid).set({name,email,role:$('uRole').value,createdAt:firebase.firestore.FieldValue.serverTimestamp()});toast('User created','s');['uName','uEmail','uPass'].forEach(i=>$(i).value='')}
+ catch(e){toast(e.message,'e')}finally{app2&&app2.delete()}}
+
+/* ===== monthly Excel report ===== */
+$('mM').innerHTML=['January','February','March','April','May','June','July','August','September','October','November','December'].map((m,i)=>`<option value="${i+1}">${m}</option>`).join('');
+$('mM').value=new Date().getMonth()+1;$('mY').value=new Date().getFullYear();
+const NAVY='FF0B2A4A',thin={style:'thin'},BORD={top:thin,left:thin,bottom:thin,right:thin};
+async function monthlyReport(){const m=String($('mM').value).padStart(2,'0'),y=$('mY').value,pre=`${y}-${m}`,it=$('mItem').value;
+ const rows=sorted(RECS.filter(r=>r.date.slice(0,7)===pre&&(!it||r.item===it)));if(!rows.length)return toast('No measurements for the selected month/item','e');
+ load(1);$('mBtn').disabled=true;await new Promise(r=>setTimeout(r,50));
+ try{const wb=new ExcelJS.Workbook();wb.creator='Orel Corporation QA';
+ const items=[...new Set(rows.map(r=>r.item))],groups=items.map(i=>analyze(rows.filter(r=>r.item===i)));
+ const hdr=(ws,r,t)=>{const c=ws.getCell(r,1);c.value=t;c.font={bold:true,size:13,color:{argb:'FFFFFFFF'}};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:NAVY}};ws.mergeCells(r,1,r,6)};
+ const kv=(ws,r,k,v)=>{ws.getCell(r,1).value=k;ws.getCell(r,1).font={bold:true};ws.getCell(r,2).value=v;[1,2].forEach(c=>ws.getCell(r,c).border=BORD)};
+ const num=v=>v!=null&&isFinite(v)?+(+v):'n/a';
+ /* Sheet 1 */
+ const s1=wb.addWorksheet('Monthly Summary');s1.columns=[{width:34},{width:34},{width:14},{width:14},{width:14},{width:14}];
+ s1.getCell('A1').value='Orel Corporation';s1.getCell('A1').font={bold:true,size:18,color:{argb:NAVY}};
+ s1.getCell('A2').value='Withdrawal Force Monthly Quality Report';s1.getCell('A2').font={bold:true,size:14};
+ let r=3;kv(s1,r++,'Month / Year',pre);kv(s1,r++,'Item',it||'All Items');kv(s1,r++,'Report generated',new Date().toLocaleString());r++;
+ groups.forEach((A,gi)=>{hdr(s1,r++,'Item: '+items[gi]);const stab=A.n<20?'Insufficient data (n<20)':A.stable?'Stable':'Unstable – signals detected';
+  [['Total measurements',A.n],['Within specification',A.pass],['Below LSL',A.below],['Above USL',A.above],['% within specification',+(100*A.pass/A.n).toFixed(2)],['Mean (N)',num(A.mean)],['Std deviation (N)',num(A.sd)],
+  ['Cp',A.n>=25?num(A.cp):'n/a (n<25)'],['Cpk',A.n>=25?num(A.cpk):'n/a (n<25)'],['Pp',A.n>=25?num(A.pp):'n/a (n<25)'],['Ppk',A.n>=25?num(A.ppk):'n/a (n<25)'],['Process stability status',stab]].forEach(([k,v])=>kv(s1,r++,k,v));r++});
+ /* Sheet 2 */
+ const s2=wb.addWorksheet('Raw Data',{views:[{state:'frozen',ySplit:1}]});
+ s2.columns=[['Serial Number',12],['Date',12],['Item',22],['Item Code',16],['Batch Number',16],['Cell Number',14],['Withdrawal Force (N)',20],['Nominal (N)',12],['LSL (N)',10],['USL (N)',10],['Result (Pass/Fail)',16],['Recorded By',22]].map(([header,width])=>({header,width}));
+ rows.forEach((x,i)=>s2.addRow([i+1,x.date,x.item,x.itemCode,x.batchNumber,x.cellNumber||'',x.withdrawalForce,x.nominal,x.LSL,x.USL,x.result,x.recordedBy]));
+ s2.getRow(1).eachCell(c=>{c.font={bold:true,color:{argb:'FFFFFFFF'}};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:NAVY}}});
+ s2.eachRow(rw=>rw.eachCell(c=>c.border=BORD));s2.autoFilter={from:'A1',to:'L1'};
+ s2.addConditionalFormatting({ref:`K2:K${rows.length+1}`,rules:[{type:'cellIs',operator:'equal',formulae:['"Pass"'],style:{fill:{type:'pattern',pattern:'solid',bgColor:{argb:'FFC6EFCE'}},font:{color:{argb:'FF006100'}}}},{type:'cellIs',operator:'equal',formulae:['"Fail"'],style:{fill:{type:'pattern',pattern:'solid',bgColor:{argb:'FFFFC7CE'}},font:{color:{argb:'FF9C0006'}}}}]});
+ /* Sheet 3 + 4 */
+ const s3=wb.addWorksheet('SPC Analysis'),s4=wb.addWorksheet('Process Capability');[s3,s4].forEach(s=>s.columns=[{width:26},{width:16},{width:16},{width:16},{width:16},{width:16},{width:16},{width:16}]);
+ let r3=1,r4=1;const img=(ws,cfg,row,col,w,h)=>{const id=wb.addImage({base64:chartImage(cfg,w*1.5,h*1.5),extension:'png'});ws.addImage(id,{tl:{col,row},ext:{width:w,height:h}})};
+ groups.forEach((A,gi)=>{const name=items[gi];
+  hdr(s3,r3++,'SPC – '+name);if(A.n<2){s3.getCell(r3++,1).value='Insufficient data for SPC (n<2).'}else{
+  [['Centre line (X-bar)',A.mean],['UCL',A.ucl],['LCL',A.lcl],['MR-bar',A.mrbar],['MR UCL',A.mrUcl],['MR LCL',0],['USL',A.spec.usl],['LSL',A.spec.lsl],['Nominal',A.spec.nominal]].forEach(([k,v])=>kv(s3,r3++,k,num(v)));
+  s3.getCell(r3++,1).value='Rules: Nelson 1–3 + MR>UCL. Signals: '+(A.sig.length+A.mrSig.length);
+  img(s3,cfgI(A,false),r3-1,0,820,340);r3+=18;img(s3,cfgMR(A,false),r3-1,0,820,260);r3+=14;
+  ['#','Date','Force (N)','MR','CL','UCL','LCL','USL / LSL'].forEach((h,c)=>{const cl=s3.getCell(r3,c+1);cl.value=h;cl.font={bold:true};cl.border=BORD});r3++;
+  A.rows.forEach((x,i)=>{[i+1,x.date,x.withdrawalForce,i?A.mr[i-1]:'',A.mean,A.ucl,A.lcl,`${A.spec.usl} / ${A.spec.lsl}`].forEach((v,c)=>{const cl=s3.getCell(r3,c+1);cl.value=v;cl.border=BORD});r3++})}
+  r3+=2;
+  hdr(s4,r4++,'Process Capability – '+name);const[bl]=band(A.cpk),ok=A.n>=25&&A.cpk!=null;
+  [['n',A.n],['Mean',num(A.mean)],['Median',num(A.median)],['Std deviation (overall)',num(A.sd)],['σ within (MR-bar/1.128)',num(A.sw)],['Minimum',A.min],['Maximum',A.max],['Range',num(A.range)],['LSL',A.spec.lsl],['Nominal',A.spec.nominal],['USL',A.spec.usl],
+   ['Cp',ok?num(A.cp):'n/a'],['Cpk',ok?num(A.cpk):'n/a'],['Pp',ok?num(A.pp):'n/a'],['Ppk',ok?num(A.ppk):'n/a'],['Stability',A.n<20?'Insufficient data':A.stable?'Stable':'Unstable'],['Capability interpretation',ok?bl+' (general guideline; customer requirements take priority)':'Not assessed – insufficient/invalid data'],
+   ['Normality (Anderson-Darling p)',A.ad?+A.ad.p.toFixed(4):'n/a']].forEach(([k,v])=>kv(s4,r4++,k,v));
+  capWarnings(A).forEach(w=>{s4.getCell(r4,1).value='Warning: '+w.replace(/&lt;/g,'<');s4.getCell(r4++,1).font={color:{argb:'FFC00000'},bold:true}});
+  if(A.n>=2&&A.sd>0){img(s4,cfgH(A,false),r4,0,820,340);r4+=19}r4+=2});
+ const buf=await wb.xlsx.writeBuffer(),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+ a.download=`Withdrawal_Force_Report_${y}_${m}.xlsx`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5e3);toast('Report generated','s')}
+ catch(e){console.error(e);toast('Report failed: '+e.message,'e')}finally{load(0);$('mBtn').disabled=false}}
+</script></body></html>
