@@ -135,7 +135,7 @@ dialog{border:0;border-radius:12px;padding:18px;width:min(420px,94vw)}
 /* ===== Firebase configuration (single location) ===== */
 const FIREBASE_CONFIG={apiKey:"AIzaSyAuDvCJP2kfdked0jeEGoggp1BLhpsdWZg",authDomain:"withdrawal-force-record.firebaseapp.com",projectId:"withdrawal-force-record",storageBucket:"withdrawal-force-record.firebasestorage.app",messagingSenderId:"39183443234",appId:"1:39183443234:web:216c85d7d4d19cb4bdb17b"};
 firebase.initializeApp(FIREBASE_CONFIG);const auth=firebase.auth(),db=firebase.firestore();
-const DEFAULT_SPECS=[["Multi / 13A Sockets",24,15,33],["15A Sockets",36,26,46],["5A Sockets",30,22,38]];
+const DEFAULT_SPECS=[["Multi Sockets",24,15,33],["13A Sockets",24,15,33],["15A Sockets",36,26,46],["5A Sockets",30,22,38]];
 let ME=null,SPECS={},RECS=[],unsub=[],hp=0,hSort=['date',-1],editId=null,saving=false;
 const $=id=>document.getElementById(id),today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const slug=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
@@ -212,7 +212,8 @@ auth.onAuthStateChanged(async u=>{unsub.forEach(f=>f());unsub=[];
  $('login').style.display='none';$('app').style.display='block';$('who').textContent=`${ME.name} (${ME.role})`;$('rDate').value=today();
  document.querySelectorAll('#spAdmin,#usAdmin').forEach(e=>e.style.display=ME.role==='admin'?'':'none');
  unsub.push(db.collection('withdrawalForceSpecifications').onSnapshot(async s=>{SPECS={};s.forEach(d=>SPECS[d.id]=d.data());
-  if(s.empty&&ME.role==='admin'){const b=db.batch();DEFAULT_SPECS.forEach(([n,nom,l,h])=>b.set(db.collection('withdrawalForceSpecifications').doc(slug(n)),{name:n,nominal:nom,tolerance:nom-l,lsl:l,usl:h,updatedAt:firebase.firestore.FieldValue.serverTimestamp()}));await b.commit();return}
+  const missing=DEFAULT_SPECS.filter(([n])=>!SPECS[slug(n)]);
+  if(missing.length&&ME.role==='admin'){const b=db.batch();missing.forEach(([n,nom,l,h])=>b.set(db.collection('withdrawalForceSpecifications').doc(slug(n)),{name:n,nominal:nom,tolerance:nom-l,lsl:l,usl:h,updatedAt:firebase.firestore.FieldValue.serverTimestamp()}));await b.commit();return}
   fillItems();refresh();load(0)},e=>{load(0);toast('Specifications: '+e.message,'e')}));
  unsub.push(db.collection('withdrawalForceRecords').onSnapshot(s=>{RECS=s.docs.map(d=>({id:d.id,...d.data()}));refresh()},e=>toast('Records: '+e.message,'e')));
  }catch(e){load(0);toast('Firebase error: '+e.message,'e')}});
