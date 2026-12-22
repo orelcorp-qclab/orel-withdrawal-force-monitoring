@@ -27,7 +27,6 @@ service cloud.firestore { match /databases/{db}/documents {
     allow delete: if isAdmin();
   }
   match /withdrawalForceSpecifications/{id} { allow read: if authed(); allow write: if isAdmin(); }
-  match /withdrawalForceCheckers/{id} { allow read: if authed(); allow write: if isAdmin(); }
   match /users/{uid} { allow read: if authed() && (request.auth.uid == uid || isAdmin()); allow write: if isAdmin(); }
 }}
 -->
@@ -219,13 +218,12 @@ auth.onAuthStateChanged(async u=>{unsub.forEach(f=>f());unsub=[];
  load(1);try{const d=await db.collection('users').doc(u.uid).get();ME={uid:u.uid,email:u.email,name:d.exists?d.data().name:u.email,role:d.exists?d.data().role:'user'};
  $('login').style.display='none';$('app').style.display='block';$('who').textContent=`${ME.name} (${ME.role})`;$('rDate').value=today();
  document.querySelectorAll('#spAdmin,#usAdmin,#migAdmin,#chkAdmin').forEach(e=>e.style.display=ME.role==='admin'?'':'none');
- unsub.push(db.collection('withdrawalForceSpecifications').onSnapshot(async s=>{SPECS={};s.forEach(d=>SPECS[d.id]=d.data());[LEGACY,'Twin 13A Sockets - Left','Twin 13A Sockets - Right'].forEach(n=>{const LG=slug(n);if(SPECS[LG]){delete SPECS[LG];if(ME.role==='admin')db.collection('withdrawalForceSpecifications').doc(LG).delete().catch(()=>{})}});
+ unsub.push(db.collection('withdrawalForceSpecifications').onSnapshot(async s=>{SPECS={};CHK={};s.forEach(d=>{const x=d.data();if(x.kind==='checker')CHK[d.id]=x;else SPECS[d.id]=x});[LEGACY,'Twin 13A Sockets - Left','Twin 13A Sockets - Right'].forEach(n=>{const LG=slug(n);if(SPECS[LG]){delete SPECS[LG];if(ME.role==='admin')db.collection('withdrawalForceSpecifications').doc(LG).delete().catch(()=>{})}});
   const mo=SPECS['multi-sockets'];
   if(ME.role==='admin'&&mo&&mo.nominal==24&&mo.lsl==15&&mo.usl==33){await db.collection('withdrawalForceSpecifications').doc('multi-sockets').set({name:'Multi Sockets',nominal:23,tolerance:13,lsl:10,usl:36,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});return}
   const missing=DEFAULT_SPECS.filter(([n])=>!SPECS[slug(n)]);
   if(missing.length&&ME.role==='admin'){const b=db.batch();missing.forEach(([n,nom,l,h])=>b.set(db.collection('withdrawalForceSpecifications').doc(slug(n)),{name:n,nominal:nom,tolerance:nom-l,lsl:l,usl:h,updatedAt:firebase.firestore.FieldValue.serverTimestamp()}));await b.commit();return}
-  fillItems();refresh();load(0)},e=>{load(0);toast('Specifications: '+e.message,'e')}));
- unsub.push(db.collection('withdrawalForceCheckers').onSnapshot(s=>{CHK={};s.forEach(d=>CHK[d.id]=d.data());fillCheckers();refresh()},e=>toast('Checkers: '+e.message,'e')));
+  fillItems();fillCheckers();refresh();load(0)},e=>{load(0);toast('Specifications: '+e.message,'e')}));
  unsub.push(db.collection('withdrawalForceRecords').onSnapshot(s=>{RECS=s.docs.map(d=>({id:d.id,...d.data()}));refresh()},e=>toast('Records: '+e.message,'e')));
  }catch(e){load(0);toast('Firebase error: '+e.message,'e')}});
 
@@ -309,9 +307,10 @@ const chkNames=()=>Object.values(CHK).map(c=>c.name).sort((a,b)=>a.localeCompare
 function chkOpts(id,extra){const n=chkNames();if(extra&&!n.includes(extra))n.push(extra);$(id).innerHTML='<option value="">Select name…</option>'+n.map(x=>`<option>${esc(x)}</option>`).join('')}
 function fillCheckers(){const o=chkNames().map(x=>`<option>${esc(x)}</option>`).join('');keep('rChecker','<option value="">Select name…</option>'+o);['dash','spc','cap','hist'].forEach(p=>keep(p+'Chk','<option value="">All checkers</option>'+o))}
 function renderChk(){const e=Object.entries(CHK).sort((a,b)=>a[1].name.localeCompare(b[1].name));$('chkT').innerHTML=e.length?'<table><tr><th>Name</th><th></th></tr>'+e.map(([id,c])=>`<tr><td>${esc(c.name)}</td><td>${ME.role==='admin'?`<button class="btn d" onclick="delChecker('${id}')">Remove</button>`:''}</td></tr>`).join('')+'</table>':'<div class="empty">No persons added yet.</div>'}
+const permMsg=e=>e.code==='permission-denied'?'Permission denied – your user document in the Firestore "users" collection must have role = admin, and the published rules must match the ones in this file.':e.message;
 async function addChecker(){const n=$('chkName').value.trim();if(!n)return toast('Enter a name','e');if(chkNames().some(x=>x.toLowerCase()===n.toLowerCase()))return toast('Name already exists','e');
- try{await db.collection('withdrawalForceCheckers').doc(slug(n)+'-'+Date.now().toString(36)).set({name:n,createdAt:firebase.firestore.FieldValue.serverTimestamp(),createdBy:ME.email});$('chkName').value='';toast('Person added','s')}catch(e){toast(e.message,'e')}}
-async function delChecker(id){if(!confirm('Remove this person from the list? Existing records keep the name.'))return;try{await db.collection('withdrawalForceCheckers').doc(id).delete();toast('Removed','s')}catch(e){toast(e.message,'e')}}
+ try{await db.collection('withdrawalForceSpecifications').doc('chk-'+slug(n)+'-'+Date.now().toString(36)).set({kind:'checker',name:n,createdAt:firebase.firestore.FieldValue.serverTimestamp(),createdBy:ME.email});$('chkName').value='';toast('Person added','s')}catch(e){toast(permMsg(e),'e')}}
+async function delChecker(id){if(!confirm('Remove this person from the list? Existing records keep the name.'))return;try{await db.collection('withdrawalForceSpecifications').doc(id).delete();toast('Removed','s')}catch(e){toast(permMsg(e),'e')}}
 async function saveSpec(){const n=$('sName').value.trim(),nom=parseFloat($('sNom').value),l=parseFloat($('sL').value),u=parseFloat($('sU').value);
  if(!n||![nom,l,u].every(isFinite)||!(l<nom&&nom<u))return toast('Enter name and LSL < nominal < USL','e');
  try{await db.collection('withdrawalForceSpecifications').doc(slug(n)).set({name:n,nominal:nom,tolerance:nom-l,lsl:l,usl:u,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});toast('Specification saved (existing records keep their original specification)','s')}catch(e){toast(e.message,'e')}}
